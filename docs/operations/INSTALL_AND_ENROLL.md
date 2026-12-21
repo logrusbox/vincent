@@ -153,3 +153,8 @@ inside a read-only root filesystem with `podman run --rootfs`, `--pull=never` an
 `--network=none`, under the `vincent` account. It proves actual container execution
 without Docker Hub. This remains a local runtime check; it does not prove isolation
 of provider tasks from Vincent identity material (#48).
+
+The `Offline container proof` CI job runs the same path on a GitHub runner:
+it installs the container packages from the offline bundle list, runs
+`installer/install.sh` and `bootstrap/provision-container.sh`, then requires the
+self-test's `container_rootless` and `container_execution` checks to pass.
