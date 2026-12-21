@@ -36,6 +36,8 @@ class DebianInstallerTests(unittest.TestCase):
         # The proof must use the installer's fixture, not build its own rootfs.
         self.assertNotIn('--rootfs', workflow)
         self.assertNotIn('cp /usr/bin/busybox', workflow)
+        selftest = (INSTALLER / "self-test.sh").read_text()
+        self.assertIn('cwd="/"', selftest)
 
     def test_partitioning_is_normal_debian_interactive_workflow(self):
         preseed = (INSTALLER / "preseed.cfg").read_text()
