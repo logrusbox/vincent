@@ -29,6 +29,9 @@ class DebianInstallerTests(unittest.TestCase):
         self.assertIn('provision-container.sh', local)
         self.assertIn('/opt/vincent/container-self-test/bin/busybox', container)
         self.assertIn('--add-subuids', container)
+        # Root-owned rootfs: the rootless runtime cannot create mount points itself.
+        for mountpoint in ('"$rootfs/etc"', '"$rootfs/proc"', '"$rootfs/var/tmp"', 'resolv.conf', '"$rootfs/etc/mtab"'):
+            self.assertIn(mountpoint, container)
         for step in ('installer/install.sh', 'bootstrap/provision-container.sh',
                      'installer/debian13/self-test.sh', 'prepare-offline-packages.sh',
                      'container_execution'):

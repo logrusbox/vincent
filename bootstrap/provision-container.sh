@@ -35,5 +35,14 @@ systemctl start vincent-container-namespace.service
 
 # Deterministic rootfs from Debian's authenticated static BusyBox package.
 # No registry, image download, project credentials or network is required.
-install -d -o root -g root -m 0755 /opt/vincent/container-self-test/bin
-install -o root -g root -m 0755 /usr/bin/busybox /opt/vincent/container-self-test/bin/busybox
+# The rootfs is root-owned, so the rootless runtime cannot create its own
+# mount points in it: stage every one that `podman run --read-only` needs.
+rootfs=/opt/vincent/container-self-test
+install -d -o root -g root -m 0755 "$rootfs" "$rootfs/bin" "$rootfs/etc" \
+    "$rootfs/dev" "$rootfs/proc" "$rootfs/sys" "$rootfs/run" "$rootfs/tmp" \
+    "$rootfs/var" "$rootfs/var/tmp"
+install -o root -g root -m 0755 /usr/bin/busybox "$rootfs/bin/busybox"
+for name in hosts hostname resolv.conf; do
+    install -o root -g root -m 0644 /dev/null "$rootfs/etc/$name"
+done
+ln -sfn /proc/mounts "$rootfs/etc/mtab"
