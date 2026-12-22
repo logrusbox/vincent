@@ -13,7 +13,9 @@ report_path = Path(sys.argv[1])
 checks = []
 
 def run(name, command, predicate=lambda rc, out, err: rc == 0):
-    completed = subprocess.run(command, text=True, capture_output=True, timeout=60)
+    # cwd="/": checks run as vincent cannot enter the caller's directory
+    # when an operator starts the self-test from a private one such as /root.
+    completed = subprocess.run(command, text=True, capture_output=True, timeout=60, cwd="/")
     output = (completed.stdout or completed.stderr).strip()
     ok = predicate(completed.returncode, completed.stdout, completed.stderr)
     checks.append({"name": name, "ok": bool(ok), "detail": output[:500]})

@@ -16,10 +16,32 @@ class DebianInstallerTests(unittest.TestCase):
             "network-console.sh", "network-diagnostics.sh", "diagnostics.sh", "diagnostics-console.sh",
         )
         scripts = [INSTALLER / name for name in names]
-        scripts += [ROOT / "bootstrap/provision-worker-baseline.sh", ROOT / "installer/install.sh"]
+        scripts += [ROOT / "bootstrap/provision-worker-baseline.sh", ROOT / "installer/install.sh",
+                    ROOT / "bootstrap/provision-local.sh", ROOT / "bootstrap/provision-container.sh"]
         for path in scripts:
             result = subprocess.run(["sh", "-n", str(path)])
             self.assertEqual(result.returncode, 0, path.name)
+
+    def test_offline_container_proof_runs_the_installer_path(self):
+        local = (ROOT / "bootstrap/provision-local.sh").read_text()
+        container = (ROOT / "bootstrap/provision-container.sh").read_text()
+        workflow = (ROOT / ".github/workflows/offline-container.yml").read_text()
+        self.assertIn('provision-container.sh', local)
+        self.assertIn('rootfs=/opt/vincent/container-self-test', container)
+        self.assertIn('"$rootfs/bin/busybox"', container)
+        self.assertIn('--add-subuids', container)
+        # Root-owned rootfs: the rootless runtime cannot create mount points itself.
+        for mountpoint in ('"$rootfs/etc"', '"$rootfs/proc"', '"$rootfs/var/tmp"', 'resolv.conf', '"$rootfs/etc/mtab"'):
+            self.assertIn(mountpoint, container)
+        for step in ('installer/install.sh', 'bootstrap/provision-container.sh',
+                     'installer/debian13/self-test.sh', 'prepare-offline-packages.sh',
+                     'container_execution'):
+            self.assertIn(step, workflow)
+        # The proof must use the installer's fixture, not build its own rootfs.
+        self.assertNotIn('--rootfs', workflow)
+        self.assertNotIn('cp /usr/bin/busybox', workflow)
+        selftest = (INSTALLER / "self-test.sh").read_text()
+        self.assertIn('cwd="/"', selftest)
 
     def test_partitioning_is_normal_debian_interactive_workflow(self):
         preseed = (INSTALLER / "preseed.cfg").read_text()

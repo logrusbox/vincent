@@ -3,11 +3,19 @@ on:
   push:
     paths:
       - 'bootstrap/provision-local.sh'
+      - 'bootstrap/provision-container.sh'
+      - 'installer/install.sh'
+      - 'installer/systemd/vincent-container-namespace.service'
+      - 'installer/debian13/prepare-offline-packages.sh'
       - 'installer/debian13/self-test.sh'
       - '.github/workflows/offline-container.yml'
   pull_request:
     paths:
       - 'bootstrap/provision-local.sh'
+      - 'bootstrap/provision-container.sh'
+      - 'installer/install.sh'
+      - 'installer/systemd/vincent-container-namespace.service'
+      - 'installer/debian13/prepare-offline-packages.sh'
       - 'installer/debian13/self-test.sh'
       - '.github/workflows/offline-container.yml'
 permissions:
@@ -15,16 +23,48 @@ permissions:
 jobs:
   rootless-container:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install verified distribution tooling
+      # The packages come from the installer's own offline bundle list, so the
+      # job fails if prepare-offline-packages.sh stops bundling one of them.
+      - name: Install the bundle's container packages
         run: |
+          bundle=$(sed -n "s/^packages='\(.*\)'\$/\1/p" installer/debian13/prepare-offline-packages.sh)
+          test -n "$bundle" || { echo '::error::no packages= line in prepare-offline-packages.sh'; exit 1; }
+          need='busybox-static podman uidmap slirp4netns fuse-overlayfs bubblewrap python3-venv python3-setuptools python3-pip'
+          for p in $need; do
+            case " $bundle " in
+              *" $p "*) ;;
+              *) echo "::error::$p is not in the offline bundle (prepare-offline-packages.sh)"; exit 1 ;;
+            esac
+          done
           sudo apt-get update
-          sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs busybox-static
-      - name: Execute without a registry under the unprivileged runner
+          sudo apt-get install -y $need
+      # First boot order: install.sh creates the vincent account and units,
+      # provision-container.sh (via provision-local.sh on a worker) allocates
+      # subordinate ids, starts the namespace unit and stages the rootfs.
+      - name: Run the installer's own provisioning
         run: |
-          mkdir -p "$RUNNER_TEMP/vincent-rootfs/bin"
-          cp /usr/bin/busybox "$RUNNER_TEMP/vincent-rootfs/bin/busybox"
-          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
-          podman run --rm --pull=never --network=none --read-only --rootfs "$RUNNER_TEMP/vincent-rootfs" /bin/busybox true
+          sudo sh installer/install.sh "$GITHUB_WORKSPACE"
+          sudo sh bootstrap/provision-container.sh
+          test "$(stat -c %U /opt/vincent/container-self-test/bin/busybox)" = root
+          systemctl is-active vincent-container-namespace.service
+      # The full self-test also checks worker-only facts (hostname, ssh, payload)
+      # that a CI runner cannot meet, so its overall result is not the gate here.
+      # The gate is its own container checks, read from the report it writes.
+      - name: Run the installer self-test and require its container checks
+        run: |
+          sudo sh installer/debian13/self-test.sh || true
+          sudo python3 - <<'PY'
+          import json, sys
+          report = json.load(open('/var/lib/vincent-install/self-test.json'))
+          checks = {c['name']: c for c in report['checks']}
+          failed = False
+          for name in ('container_rootless', 'container_execution', 'no_root_equivalent_docker_group'):
+              c = checks.get(name)
+              ok = bool(c and c['ok'])
+              print(f"{name}: {'PASS' if ok else 'FAIL'} {c['detail'] if c else 'missing from report'}")
+              failed |= not ok
+          sys.exit(1 if failed else 0)
+          PY
